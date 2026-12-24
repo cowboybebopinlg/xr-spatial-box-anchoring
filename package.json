@@ -1,0 +1,28 @@
+{
+  "name": "com.auraguide.spatial-anchoring",
+  "version": "1.0.0",
+  "displayName": "XR 2D-to-3D Spatial Box Anchoring",
+  "description": "LLM-agnostic 2D-to-3D bounding box unprojection, hardware depth raycasting, and ARAnchor management for Unity Android XR and AR Foundation (works with OpenAI, Gemini, Claude, or local vision models).",
+  "unity": "6000.0",
+  "keywords": [
+    "xr",
+    "androidxr",
+    "arfoundation",
+    "openxr",
+    "anchoring",
+    "bounding-box",
+    "openai",
+    "gemini",
+    "vision"
+  ],
+  "dependencies": {
+    "com.unity.xr.arfoundation": "6.0.0"
+  },
+  "samples": [
+    {
+      "displayName": "OpenAI Vision / Realtime Adapter",
+      "description": "Example MonoBehaviour showing how to feed OpenAI 2D bounding boxes into XRBoxAnchorRig.",
+      "path": "Samples~/OpenAIAdapterSample"
+    }
+  ]
+}

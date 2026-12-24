@@ -1,0 +1,14 @@
+{
+  "name": "AuraGuide.SpatialAnchoring.Core",
+  "rootNamespace": "AuraGuide.SpatialAnchoring.Core",
+  "references": [],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": true
+}

@@ -1,0 +1,107 @@
+# XR 2D-to-3D Spatial Box Anchoring (`com.auraguide.spatial-anchoring`)
+
+An LLM-agnostic **Unity Package (UPM)** for projecting 2D bounding boxes from **OpenAI Vision / Realtime API**, **Gemini Live**, **Claude**, or local vision detectors (YOLO/ONNX) into world-locked 3D `ARAnchor` overlays on **Unity 6 + AR Foundation + Android XR**.
+
+<p align="center">
+  <img src="docs/images/demo-3d-boxes.png" alt="Multi-object 3D anchored wireframe bounding boxes over desk, laptop, and coffee mug" width="49%" />
+  <img src="docs/images/demo-3d-boxes-angled.png" alt="Angled 3D perspective showing world-locked bounding boxes" width="49%" />
+</p>
+
+---
+
+## Why This Package Exists
+
+Projecting a 2D bounding box (`box_2d`) from a multimodal LLM into 3D AR space on optical see-through glasses (such as **XREAL AURA** on Android XR) fails in practice for four predictable reasons that this package solves out of the box:
+
+1. **Android XR CPU Depth Is Unimplemented:** `AROcclusionManager.TryAcquireEnvironmentDepthCpuImage` always returns `false` in `com.unity.xr.androidxr-openxr`. This package uses **`ARRaycastManager.Raycast(..., TrackableType.Depth | TrackableType.PlaneWithinPolygon)`** with a **5-point foreground-biased ray pattern** inside `box_2d` (with `ARMeshManager` fallback).
+2. **RGB Camera Aspect Ratio Mismatch:** Many XR cameras (`WebCamTexture`) emit `640×480` (`4:3`) frames while displays are `16:10`. `BoxUnprojector` derives vertical FOV dynamically from the captured frame's actual aspect ratio and supports runtime calibration (`yaw`, `pitch`, `depth`, `horizontal_fov_deg`).
+3. **Pose Lag Between Capture and Model Response:** Vision LLMs return bounding boxes 300–2,000 ms after capture. `PoseRingBuffer` maps outgoing `frame_id`s (with timestamp-nearest fallback) to historical `HeadPose` snapshots.
+4. **Multi-Box & `ARAnchor` Lifecycle Stability:** Keeps up to 6 simultaneous per-label boxes visible when emitted in the same prompt turn (`<= 1.5s`), auto-clears prior boxes on a new prompt turn, and updates a child `VisualRoot` so native `ARAnchorManager` tracking never fights smoothing or throws duplicate `TrackableId` collisions.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Cam["RGB Frame Capture\n(Any Camera / WebCamTexture)"] -->|"frameId, HeadPose, Aspect"| Buf["PoseRingBuffer\n(Pure C# Core)"]
+    Cam -->|"JPEG + [spatial 3x3 depth]"| LLM["Any Vision Model\n(OpenAI / Gemini / YOLO)"]
+    LLM -->|"label + box_2d + frame_id"| Svc["SpatialBoxAnchoringService\n(Multi-Box + Smoothing)"]
+    Buf -->|"Historical Pose + Aspect"| Svc
+    Svc -->|"5-Point Ray Pattern"| Ray["ARFoundationRaycastAdapter\n(TrackableType.Depth | Plane)"]
+    Ray -->|"Foreground Hit"| Unproj["BoxUnprojector\n(Aspect FOV + Calibration)"]
+    Unproj --> Anchor["ARFoundationAnchorAdapter\n(Per-Label ARAnchor + VisualRoot)"]
+    Anchor --> Vis["BoxOutlineRenderer\n(12-Bar URP Unlit Wireframe)"]
+```
+
+---
+
+## Installation (Unity Package Manager)
+
+### Option A — Git URL in `Packages/manifest.json`
+```json
+{
+  "dependencies": {
+    "com.auraguide.spatial-anchoring": "https://github.com/cowboybebopinlg/xr-spatial-box-anchoring.git"
+  }
+}
+```
+
+### Option B — Unity Package Manager UI
+1. Open **Window → Package Manager**.
+2. Click **`+` → Add package from git URL...**
+3. Enter `https://github.com/cowboybebopinlg/xr-spatial-box-anchoring.git`.
+
+---
+
+## Quickstart (OpenAI Vision / Realtime API)
+
+1. Ensure your `XROrigin` has **`ARAnchorManager`** and **`ARRaycastManager`** attached (and `Android XR: Raycasts` + `Android XR: Anchors` enabled in OpenXR settings).
+2. Add **`XRBoxAnchorRig`** to a GameObject in your scene.
+3. Wire your frame capture and OpenAI response (see `Samples~/OpenAIAdapterSample/OpenAIBoxAnchorBridge.cs`):
+
+```csharp
+using AuraGuide.SpatialAnchoring.ARFoundation;
+using AuraGuide.SpatialAnchoring.Core;
+using UnityEngine;
+
+// 1. When capturing a frame to send to OpenAI Vision / Realtime API:
+string frameId = boxAnchorRig.RecordFrame(Camera.main, frameWidth, frameHeight);
+
+// (Optional) Send compact 3x3 metric depth context (~45 tokens) in your OpenAI prompt:
+string spatialNote = boxAnchorRig.FormatSpatialContext(frameId);
+
+// 2. When OpenAI returns a 2D bounding box (supports 0..1000, 0..1, or pixel coords):
+Box2D box = Box2D.FromNormalized1000(yMin, xMin, yMax, xMax);
+// or: Box2D.FromNormalized01(yMin01, xMin01, yMax01, xMax01);
+// or: Box2D.FromPixels(x, y, width, height, frameWidth, frameHeight);
+
+boxAnchorRig.PlaceBox("coffee mug", box, Color.cyan, frameId);
+
+// 3. Clear all anchored boxes:
+boxAnchorRig.ClearAll();
+```
+
+### Attaching Your Own UI Cards
+Subscribe to `XRBoxAnchorRig` events to parent your own World-Space UI cards to each anchored object's `Transform`:
+
+```csharp
+boxAnchorRig.BoxPlacedOrUpdated += (label, anchorRoot, worldBox) =>
+{
+    myCard.transform.SetParent(anchorRoot, false);
+    myCard.transform.localPosition = new Vector3(worldBox.Extents.X + 0.16f, 0f, -(worldBox.Extents.Z + 0.05f));
+};
+boxAnchorRig.BoxEvicted += (label) => { /* unparent shared UI before eviction */ };
+boxAnchorRig.BoxCleared += () => { /* hide UI */ };
+```
+
+---
+
+## Package Structure
+
+| Assembly | Engine Refs | Contents |
+| :--- | :--- | :--- |
+| `AuraGuide.SpatialAnchoring.Core` | `noEngineReferences: true` | `SpatialTypes`, `PoseRingBuffer`, `SmoothingFilter`, `BoxUnprojector`, `SpatialContextFormatter`, `SpatialBoxAnchoringService` |
+| `AuraGuide.SpatialAnchoring.ARFoundation` | AR Foundation | `ARFoundationRaycastAdapter`, `SpatialDepthGridSampler`, `CalibrationOffsetLoader`, `ARFoundationAnchorAdapter`, `BoxOutlineRenderer`, `XRBoxAnchorRig` |
+| `AuraGuide.SpatialAnchoring.Tests.EditMode` | NUnit (Editor) | Pure-C# unit tests for coordinate conversion, multi-box turn clearing, and spatial context formatting |
+| `Samples~/OpenAIAdapterSample` | Optional Sample | `OpenAIBoxAnchorBridge.cs` wiring OpenAI Vision/Realtime JSON tool calls to `XRBoxAnchorRig` |
