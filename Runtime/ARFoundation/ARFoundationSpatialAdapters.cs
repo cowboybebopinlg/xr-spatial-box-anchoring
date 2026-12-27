@@ -10,21 +10,27 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
 {
     /// <summary>
     /// Hardware-accelerated spatial raycaster using ARRaycastManager
-    /// (TrackableType.Depth | TrackableType.PlaneWithinPolygon) with optional ARMeshManager fallback.
+    /// (TrackableType.Depth | TrackableType.PlaneWithinPolygon) with optional
+    /// TrackableType.FeaturePoint and ARMeshManager fallbacks.
     /// </summary>
     public sealed class ARFoundationRaycastAdapter : ISpatialRaycastPort, IDisposable
     {
         private const int IgnoreRaycastLayer = 2;
-        private const TrackableType DefaultTrackables = TrackableType.Depth | TrackableType.PlaneWithinPolygon;
+        private const TrackableType PrimaryTrackables = TrackableType.Depth | TrackableType.PlaneWithinPolygon;
 
         private readonly List<ARRaycastHit> _hits = new(8);
+        private readonly bool _enableFeaturePointFallback;
         private ARRaycastManager _raycastManager;
         private ARMeshManager _meshManager;
 
-        public ARFoundationRaycastAdapter(ARRaycastManager raycastManager = null, ARMeshManager meshManager = null)
+        public ARFoundationRaycastAdapter(
+            ARRaycastManager raycastManager = null,
+            ARMeshManager meshManager = null,
+            bool enableFeaturePointFallback = true)
         {
             _raycastManager = raycastManager;
             _meshManager = meshManager;
+            _enableFeaturePointFallback = enableFeaturePointFallback;
             if (_meshManager != null)
             {
                 _meshManager.meshesChanged += OnMeshesChanged;
@@ -76,28 +82,12 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
 
             if (_raycastManager != null && _raycastManager.enabled)
             {
-                _hits.Clear();
-                if (_raycastManager.Raycast(unityRay, _hits, DefaultTrackables))
-                {
-                    float bestDist = maxDistanceMeters;
-                    bool found = false;
-                    ARRaycastHit best = default;
-                    for (int i = 0; i < _hits.Count; i++)
-                    {
-                        float d = _hits[i].distance;
-                        if (d <= 0.05f || d > bestDist) continue;
-                        bestDist = d;
-                        best = _hits[i];
-                        found = true;
-                    }
-                    if (found)
-                    {
-                        Vector3 pos = best.pose.position;
-                        Vector3 normal = best.pose.up;
-                        hit = new SpatialHit(true, new Vec3(pos.x, pos.y, pos.z), new Vec3(normal.x, normal.y, normal.z), bestDist);
-                        return true;
-                    }
-                }
+                if (TryARRaycast(unityRay, maxDistanceMeters, PrimaryTrackables, out hit))
+                    return true;
+
+                if (_enableFeaturePointFallback &&
+                    TryARRaycast(unityRay, maxDistanceMeters, TrackableType.FeaturePoint, out hit))
+                    return true;
             }
 
             if (_meshManager == null)
@@ -137,6 +127,34 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
 
             return false;
         }
+
+        private bool TryARRaycast(Ray unityRay, float maxDistanceMeters, TrackableType trackables, out SpatialHit hit)
+        {
+            hit = SpatialHit.None;
+            _hits.Clear();
+            if (!_raycastManager.Raycast(unityRay, _hits, trackables))
+                return false;
+
+            float bestDist = maxDistanceMeters;
+            bool found = false;
+            ARRaycastHit best = default;
+            for (int i = 0; i < _hits.Count; i++)
+            {
+                float d = _hits[i].distance;
+                if (d <= 0.05f || d > bestDist) continue;
+                bestDist = d;
+                best = _hits[i];
+                found = true;
+            }
+
+            if (!found)
+                return false;
+
+            Vector3 pos = best.pose.position;
+            Vector3 normal = best.pose.up;
+            hit = new SpatialHit(true, new Vec3(pos.x, pos.y, pos.z), new Vec3(normal.x, normal.y, normal.z), bestDist);
+            return true;
+        }
     }
 
     /// <summary>
@@ -148,11 +166,17 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
 
         public SpatialDepthGridSampler(ISpatialRaycastPort raycaster) => _raycaster = raycaster;
 
-        public DepthPatch Sample3x3(HeadPose headPose, CalibrationOffset calibration, float frameAspect)
+        public DepthPatch Sample3x3(
+            HeadPose headPose,
+            CalibrationOffset calibration,
+            float frameAspect,
+            float horizontalFovDegOverride = 0f)
         {
             if (_raycaster == null) return null;
             CalibrationOffset cal = calibration ?? CalibrationOffset.Default;
-            float hFov = cal.HorizontalFovDeg;
+            float hFov = (horizontalFovDegOverride > 10f && horizontalFovDegOverride < 160f)
+                ? horizontalFovDegOverride
+                : cal.HorizontalFovDeg;
             float vFov = BoxUnprojector.ComputeVerticalFovDeg(hFov, frameAspect);
 
             var depths = new float[9];

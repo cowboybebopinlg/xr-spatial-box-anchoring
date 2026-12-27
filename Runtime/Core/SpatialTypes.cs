@@ -219,14 +219,22 @@ namespace AuraGuide.SpatialAnchoring.Core
         public HeadPose Pose { get; }
         public DepthPatch Depth { get; }
         public float FrameAspect { get; }
+        public float HorizontalFovDeg { get; }
 
-        public PoseFrameEntry(string frameId, double timestampSec, HeadPose pose, DepthPatch depth = null, float frameAspect = 0f)
+        public PoseFrameEntry(
+            string frameId,
+            double timestampSec,
+            HeadPose pose,
+            DepthPatch depth = null,
+            float frameAspect = 0f,
+            float horizontalFovDeg = 0f)
         {
             FrameId = frameId ?? string.Empty;
             TimestampSec = timestampSec;
             Pose = pose;
             Depth = depth;
             FrameAspect = frameAspect;
+            HorizontalFovDeg = horizontalFovDeg;
         }
     }
 

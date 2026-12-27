@@ -108,9 +108,15 @@ namespace AuraGuide.SpatialAnchoring.Core
             _raycastPort = raycastPort;
         }
 
-        public void RecordFrame(string frameId, double nowSec, HeadPose pose, float frameAspect, DepthPatch depth = null)
+        public void RecordFrame(
+            string frameId,
+            double nowSec,
+            HeadPose pose,
+            float frameAspect,
+            DepthPatch depth = null,
+            float horizontalFovDeg = 0f)
         {
-            _poseBuffer.Push(new PoseFrameEntry(frameId, nowSec, pose, depth, frameAspect));
+            _poseBuffer.Push(new PoseFrameEntry(frameId, nowSec, pose, depth, frameAspect, horizontalFovDeg));
         }
 
         public WorldBox3D PlaceBox2D(string label, Box2D box2D, string frameId, HeadPose fallbackPose, double nowSec)
@@ -122,9 +128,11 @@ namespace AuraGuide.SpatialAnchoring.Core
             }
             _lastBoxTimeSec = nowSec;
 
-            ResolvePose(frameId, fallbackPose, nowSec, out HeadPose pose, out DepthPatch depth, out float frameAspect);
+            ResolvePose(frameId, fallbackPose, nowSec, out HeadPose pose, out DepthPatch depth, out float frameAspect, out float frameHorizontalFovDeg);
             CalibrationOffset cal = _calibrationPort.Load() ?? CalibrationOffset.Default;
-            float hFov = cal.HorizontalFovDeg;
+            float hFov = (frameHorizontalFovDeg > 10f && frameHorizontalFovDeg < 160f)
+                ? frameHorizontalFovDeg
+                : cal.HorizontalFovDeg;
             float vFov = BoxUnprojector.ComputeVerticalFovDeg(hFov, frameAspect);
 
             SpatialHit? hit = TryRaycast5Point(box2D, pose, cal, hFov, vFov);
@@ -162,13 +170,21 @@ namespace AuraGuide.SpatialAnchoring.Core
             return BoxUnprojector.SelectForegroundHit(hits);
         }
 
-        private void ResolvePose(string frameId, HeadPose fallbackPose, double nowSec, out HeadPose pose, out DepthPatch depth, out float frameAspect)
+        private void ResolvePose(
+            string frameId,
+            HeadPose fallbackPose,
+            double nowSec,
+            out HeadPose pose,
+            out DepthPatch depth,
+            out float frameAspect,
+            out float horizontalFovDeg)
         {
             if (_poseBuffer.TryLookup(frameId, nowSec, MaxPoseAgeSec, out PoseFrameEntry exact))
             {
                 pose = exact.Pose;
                 depth = exact.Depth;
                 frameAspect = exact.FrameAspect;
+                horizontalFovDeg = exact.HorizontalFovDeg;
                 return;
             }
 
@@ -177,12 +193,14 @@ namespace AuraGuide.SpatialAnchoring.Core
                 pose = nearest.Pose;
                 depth = nearest.Depth;
                 frameAspect = nearest.FrameAspect;
+                horizontalFovDeg = nearest.HorizontalFovDeg;
                 return;
             }
 
             pose = fallbackPose;
             depth = null;
             frameAspect = 0f;
+            horizontalFovDeg = 0f;
         }
     }
 }

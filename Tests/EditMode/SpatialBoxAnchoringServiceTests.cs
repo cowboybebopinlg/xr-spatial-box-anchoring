@@ -88,5 +88,42 @@ namespace AuraGuide.SpatialAnchoring.Tests.EditMode
             StringAssert.Contains("center_m=0.80", note);
             StringAssert.Contains("depth_3x3_m=[", note);
         }
+
+        [Test]
+        public void PlaceBox2D_UsesPerFrameHorizontalFovWhenProvidedAndFallsBackWhenZero()
+        {
+            var buf = new PoseRingBuffer(16);
+            var anchor = new FakeAnchorPort();
+            var cal = new FakeCalibration { Offset = new CalibrationOffset(horizontalFovDeg: 60f) };
+            var service = new SpatialBoxAnchoringService(buf, cal, anchor, new FakeRaycaster { Distance = 1.0f });
+            var pose = new HeadPose(Vec3.Zero, Quat.Identity);
+            Box2D box = Box2D.FromNormalized1000(300, 300, 700, 700);
+
+            // Per-frame FOV = 0 -> falls back to CalibrationOffset.HorizontalFovDeg (60 deg)
+            service.RecordFrame("f_default", 1.0, pose, 16f / 9f, horizontalFovDeg: 0f);
+            WorldBox3D boxDefault = service.PlaceBox2D("item_default", box, "f_default", pose, 1.2);
+
+            // Per-frame FOV = 90 -> wider horizontal FOV produces wider world extents at same depth
+            service.RecordFrame("f_wide", 5.0, pose, 16f / 9f, horizontalFovDeg: 90f);
+            WorldBox3D boxWide = service.PlaceBox2D("item_wide", box, "f_wide", pose, 5.2);
+
+            Assert.Greater(boxWide.Extents.X, boxDefault.Extents.X * 1.4f);
+            Assert.Greater(boxWide.Extents.Y, boxDefault.Extents.Y * 1.4f);
+        }
+
+        [Test]
+        public void ComputeVerticalFovDeg_HandlesPortraitAndLandscapeAspects()
+        {
+            float portraitVFov = BoxUnprojector.ComputeVerticalFovDeg(50f, 9f / 16f);
+            float landscapeVFov = BoxUnprojector.ComputeVerticalFovDeg(60f, 16f / 9f);
+
+            // Portrait phone (9:16): vertical FOV is significantly taller than horizontal FOV
+            Assert.Greater(portraitVFov, 70f);
+            Assert.Less(portraitVFov, 100f);
+
+            // Landscape (16:9): vertical FOV is narrower than horizontal FOV
+            Assert.Greater(landscapeVFov, 30f);
+            Assert.Less(landscapeVFov, 45f);
+        }
     }
 }

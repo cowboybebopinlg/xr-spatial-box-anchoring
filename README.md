@@ -1,6 +1,6 @@
 # XR 2D-to-3D Spatial Box Anchoring (`com.auraguide.spatial-anchoring`)
 
-An LLM-agnostic **Unity Package (UPM)** for projecting 2D bounding boxes from **OpenAI Vision / Realtime API**, **Gemini Live**, **Claude**, or local vision detectors (YOLO/ONNX) into world-locked 3D `ARAnchor` overlays on **Unity 6 + AR Foundation + Android XR**.
+An LLM-agnostic **Unity Package (UPM)** for projecting 2D bounding boxes from **OpenAI Vision / Realtime API**, **Gemini Live**, **Claude**, or local vision detectors (YOLO/ONNX) into world-locked 3D `ARAnchor` overlays on **Unity 6 + AR Foundation** — supporting both **Android XR headsets** and **mobile AR (ARCore / ARKit)** with plane tracking.
 
 <p align="center">
   <img src="docs/images/demo-3d-boxes.png" alt="Multi-object 3D anchored wireframe bounding boxes over desk, laptop, and coffee mug" width="49%" />
@@ -13,8 +13,8 @@ An LLM-agnostic **Unity Package (UPM)** for projecting 2D bounding boxes from **
 
 Projecting a 2D bounding box (`box_2d`) from a multimodal LLM into 3D AR space on optical see-through glasses (such as **XREAL AURA** on Android XR) fails in practice for four predictable reasons that this package solves out of the box:
 
-1. **Android XR CPU Depth Is Unimplemented:** `AROcclusionManager.TryAcquireEnvironmentDepthCpuImage` always returns `false` in `com.unity.xr.androidxr-openxr`. This package uses **`ARRaycastManager.Raycast(..., TrackableType.Depth | TrackableType.PlaneWithinPolygon)`** with a **5-point foreground-biased ray pattern** inside `box_2d` (with `ARMeshManager` fallback).
-2. **RGB Camera Aspect Ratio Mismatch:** Many XR cameras (`WebCamTexture`) emit `640×480` (`4:3`) frames while displays are `16:10`. `BoxUnprojector` derives vertical FOV dynamically from the captured frame's actual aspect ratio and supports runtime calibration (`yaw`, `pitch`, `depth`, `horizontal_fov_deg`).
+1. **Hardware Raycast Fallback Chain (Headsets & Mobile):** `AROcclusionManager.TryAcquireEnvironmentDepthCpuImage` is unimplemented in `com.unity.xr.androidxr-openxr`. This package uses **`ARRaycastManager.Raycast`** with a **5-point foreground-biased ray pattern** inside `box_2d`, trying `TrackableType.Depth | TrackableType.PlaneWithinPolygon` first, then `TrackableType.FeaturePoint` (ideal for mobile ARCore/ARKit), and finally `ARMeshManager` if present.
+2. **RGB Camera Aspect Ratio & Mobile Auto-FOV:** Many XR cameras (`WebCamTexture`) emit `640×480` (`4:3`) frames while displays are `16:10`, and mobile phones switch between portrait (`9:16`) and landscape (`16:9`). `BoxUnprojector` derives vertical FOV dynamically from the captured frame's actual aspect ratio, supports per-frame auto-FOV from `Camera.main` (`useCameraFov = true` for mobile ARCore/ARKit), and supports runtime headset calibration (`yaw`, `pitch`, `depth`, `horizontal_fov_deg`).
 3. **Pose Lag Between Capture and Model Response:** Vision LLMs return bounding boxes 300–2,000 ms after capture. `PoseRingBuffer` maps outgoing `frame_id`s (with timestamp-nearest fallback) to historical `HeadPose` snapshots.
 4. **Multi-Box & `ARAnchor` Lifecycle Stability:** Keeps up to 6 simultaneous per-label boxes visible when emitted in the same prompt turn (`<= 1.5s`), auto-clears prior boxes on a new prompt turn, and updates a child `VisualRoot` so native `ARAnchorManager` tracking never fights smoothing or throws duplicate `TrackableId` collisions.
 
@@ -94,6 +94,18 @@ boxAnchorRig.BoxPlacedOrUpdated += (label, anchorRoot, worldBox) =>
 boxAnchorRig.BoxEvicted += (label) => { /* unparent shared UI before eviction */ };
 boxAnchorRig.BoxCleared += () => { /* hide UI */ };
 ```
+
+### Mobile AR Setup (ARCore / ARKit — Plane Tracking, No Spatial Mesh Needed)
+
+This package works out of the box on iOS (ARKit) and Android (ARCore) phones/tablets **without spatial mapping (`ARMeshManager`)**:
+
+1. On your `XROrigin`, attach:
+   - **`ARPlaneManager`** (enables `TrackableType.PlaneWithinPolygon` raycasts on tables, floors, and walls)
+   - **`ARRaycastManager`** and **`ARAnchorManager`**
+   - *(Optional)* **`ARPointCloudManager`** (enables the automatic `TrackableType.FeaturePoint` secondary fallback for objects sitting off a detected plane)
+   - *(Optional)* **`AROcclusionManager`** (enables `TrackableType.Depth` on LiDAR / Depth API devices)
+2. On **`XRBoxAnchorRig`**, enable **`Use Camera Fov`** (`useCameraFov = true` in the Inspector or via `boxAnchorRig.UseCameraFov = true`). Because `Camera.main` *is* the RGB pass-through camera on phones/tablets, this automatically reads the exact horizontal FOV for both portrait (`9:16`) and landscape (`16:9`) orientations with zero manual calibration.
+3. Keep **`Enable Feature Point Fallback`** checked (`true` by default).
 
 ---
 

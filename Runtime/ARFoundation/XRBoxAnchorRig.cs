@@ -242,6 +242,10 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
         [SerializeField] private ARMeshManager meshManager;
         [SerializeField] private Color defaultBoxColor = new Color(0.25f, 0.88f, 0.95f, 1f);
         [SerializeField] private bool renderWireframeOutlines = true;
+        [Tooltip("Auto-derive horizontal FOV from Camera.main (recommended for mobile ARCore/ARKit where Camera.main IS the RGB camera). Leave false for headsets with a separately calibrated RGB camera.")]
+        [SerializeField] private bool useCameraFov = false;
+        [Tooltip("Fall back to TrackableType.FeaturePoint when Depth and PlaneWithinPolygon miss (useful on mobile ARCore/ARKit with ARPointCloudManager).")]
+        [SerializeField] private bool enableFeaturePointFallback = true;
 
         private PoseRingBuffer _poseBuffer;
         private CalibrationOffsetLoader _calibrationLoader;
@@ -252,6 +256,12 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
         private readonly Dictionary<string, BoxOutlineRenderer> _outlines = new(StringComparer.OrdinalIgnoreCase);
         private Color _pendingColor;
 
+        public bool UseCameraFov
+        {
+            get => useCameraFov;
+            set => useCameraFov = value;
+        }
+
         public event Action<string, Transform, WorldBox3D> BoxPlacedOrUpdated;
         public event Action<string> BoxEvicted;
         public event Action BoxCleared;
@@ -260,7 +270,7 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
         {
             _poseBuffer = new PoseRingBuffer(32);
             _calibrationLoader = new CalibrationOffsetLoader();
-            _raycaster = new ARFoundationRaycastAdapter(raycastManager, meshManager);
+            _raycaster = new ARFoundationRaycastAdapter(raycastManager, meshManager, enableFeaturePointFallback);
             _depthSampler = new SpatialDepthGridSampler(_raycaster);
             _anchorAdapter = new ARFoundationAnchorAdapter(anchorManager);
             _service = new SpatialBoxAnchoringService(_poseBuffer, _calibrationLoader, _anchorAdapter, _raycaster);
@@ -279,9 +289,17 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
             Camera targetCam = cam != null ? cam : Camera.main;
             Vector3 p = targetCam != null ? targetCam.transform.position : Vector3.zero;
             Quaternion r = targetCam != null ? targetCam.transform.rotation : Quaternion.identity;
-            float aspect = frameHeight > 0 ? (float)frameWidth / frameHeight : 0f;
+            float aspect = frameHeight > 0
+                ? (float)frameWidth / frameHeight
+                : (targetCam != null ? targetCam.aspect : 0f);
+            float hFov = ComputeCameraHorizontalFovDeg(targetCam, aspect);
 
-            _service.RecordFrame(id, Time.realtimeSinceStartupAsDouble, new HeadPose(new Vec3(p.x, p.y, p.z), new Quat(r.x, r.y, r.z, r.w)), aspect);
+            _service.RecordFrame(
+                id,
+                Time.realtimeSinceStartupAsDouble,
+                new HeadPose(new Vec3(p.x, p.y, p.z), new Quat(r.x, r.y, r.z, r.w)),
+                aspect,
+                horizontalFovDeg: hFov);
             return id;
         }
 
@@ -290,10 +308,12 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
             double now = Time.realtimeSinceStartupAsDouble;
             HeadPose pose;
             float aspect = 0f;
+            float hFovOverride = 0f;
             if (_poseBuffer.TryLookup(frameId, now, 15.0, out PoseFrameEntry entry))
             {
                 pose = entry.Pose;
                 aspect = entry.FrameAspect;
+                hFovOverride = entry.HorizontalFovDeg;
             }
             else
             {
@@ -301,11 +321,20 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
                 Vector3 p = cam != null ? cam.transform.position : Vector3.zero;
                 Quaternion r = cam != null ? cam.transform.rotation : Quaternion.identity;
                 pose = new HeadPose(new Vec3(p.x, p.y, p.z), new Quat(r.x, r.y, r.z, r.w));
+                aspect = cam != null ? cam.aspect : 0f;
+                hFovOverride = ComputeCameraHorizontalFovDeg(cam, aspect);
             }
 
             CalibrationOffset cal = _calibrationLoader.Load();
-            DepthPatch patch = _depthSampler.Sample3x3(pose, cal, aspect);
+            DepthPatch patch = _depthSampler.Sample3x3(pose, cal, aspect, hFovOverride);
             return SpatialContextFormatter.FormatFrameContext(frameId, pose, patch, cal, _anchorAdapter.ActiveLabel, _anchorAdapter.ActiveBox);
+        }
+
+        private float ComputeCameraHorizontalFovDeg(Camera cam, float aspect)
+        {
+            if (!useCameraFov || cam == null || aspect <= 0.01f)
+                return 0f;
+            return Camera.VerticalToHorizontalFieldOfView(cam.fieldOfView, aspect);
         }
 
         public WorldBox3D PlaceBox(string label, Box2D box2D, Color? color = null, string frameId = null)
