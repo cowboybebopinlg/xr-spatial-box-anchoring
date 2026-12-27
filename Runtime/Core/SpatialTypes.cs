@@ -90,6 +90,53 @@ namespace AuraGuide.SpatialAnchoring.Core
                 a.W * b.W - a.X * b.X - a.Y * b.Y - a.Z * b.Z).Normalized();
         }
 
+        public static Quat LookRotation(Vec3 forward, Vec3 up)
+        {
+            Vec3 z = forward.Normalized();
+            if (z.X == 0f && z.Y == 0f && z.Z == 0f) return Identity;
+
+            Vec3 upN = up.Normalized();
+            float dot = upN.X * z.X + upN.Y * z.Y + upN.Z * z.Z;
+            if (Math.Abs(dot) > 0.999f)
+                upN = Math.Abs(z.Y) < 0.9f ? new Vec3(0f, 1f, 0f) : new Vec3(0f, 0f, 1f);
+
+            // Left-handed (Unity) right = up x forward
+            Vec3 x = new Vec3(
+                upN.Y * z.Z - upN.Z * z.Y,
+                upN.Z * z.X - upN.X * z.Z,
+                upN.X * z.Y - upN.Y * z.X).Normalized();
+            Vec3 y = new Vec3(
+                z.Y * x.Z - z.Z * x.Y,
+                z.Z * x.X - z.X * x.Z,
+                z.X * x.Y - z.Y * x.X).Normalized();
+
+            float m00 = x.X, m01 = y.X, m02 = z.X;
+            float m10 = x.Y, m11 = y.Y, m12 = z.Y;
+            float m20 = x.Z, m21 = y.Z, m22 = z.Z;
+            float trace = m00 + m11 + m22;
+
+            if (trace > 0f)
+            {
+                float s = (float)Math.Sqrt(trace + 1f) * 2f;
+                return new Quat((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25f * s).Normalized();
+            }
+            if (m00 > m11 && m00 > m22)
+            {
+                float s = (float)Math.Sqrt(1f + m00 - m11 - m22) * 2f;
+                return new Quat(0.25f * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s).Normalized();
+            }
+            if (m11 > m22)
+            {
+                float s = (float)Math.Sqrt(1f + m11 - m00 - m22) * 2f;
+                return new Quat((m01 + m10) / s, 0.25f * s, (m12 + m21) / s, (m02 - m20) / s).Normalized();
+            }
+            else
+            {
+                float s = (float)Math.Sqrt(1f + m22 - m00 - m11) * 2f;
+                return new Quat((m02 + m20) / s, (m12 + m21) / s, 0.25f * s, (m10 - m01) / s).Normalized();
+            }
+        }
+
         public static Quat Slerp(Quat a, Quat b, float t)
         {
             t = t < 0f ? 0f : (t > 1f ? 1f : t);
@@ -238,6 +285,14 @@ namespace AuraGuide.SpatialAnchoring.Core
         }
     }
 
+    public enum SurfaceAlignmentMode
+    {
+        /// <summary>Gravity-aligned upright 3D box (ideal for freestanding objects, equipment, and vehicles).</summary>
+        UprightObject = 0,
+        /// <summary>Thin box aligned flush with the hit surface normal (ideal for wall panels, signs, or floor markings).</summary>
+        SurfaceFlush = 1
+    }
+
     public sealed class CalibrationOffset
     {
         public float FovScaleX { get; }
@@ -248,6 +303,9 @@ namespace AuraGuide.SpatialAnchoring.Core
         public int MinDepthConfidence { get; }
         public float DepthOffsetMeters { get; }
         public float HorizontalFovDeg { get; }
+        public float MaxRaycastDistanceMeters { get; }
+        public float MaxBoxHalfDepthMeters { get; }
+        public SurfaceAlignmentMode SurfaceAlignment { get; }
 
         public CalibrationOffset(
             float fovScaleX = 1.0f,
@@ -257,7 +315,10 @@ namespace AuraGuide.SpatialAnchoring.Core
             float defaultFallbackDepthM = 0.75f,
             int minDepthConfidence = 120,
             float depthOffsetMeters = 0.0f,
-            float horizontalFovDeg = 60.0f)
+            float horizontalFovDeg = 60.0f,
+            float maxRaycastDistanceMeters = 25.0f,
+            float maxBoxHalfDepthMeters = 1.5f,
+            SurfaceAlignmentMode surfaceAlignment = SurfaceAlignmentMode.UprightObject)
         {
             FovScaleX = fovScaleX > 0.01f ? fovScaleX : 1.0f;
             FovScaleY = fovScaleY > 0.01f ? fovScaleY : 1.0f;
@@ -267,6 +328,9 @@ namespace AuraGuide.SpatialAnchoring.Core
             MinDepthConfidence = minDepthConfidence < 0 ? 0 : minDepthConfidence;
             DepthOffsetMeters = depthOffsetMeters;
             HorizontalFovDeg = (horizontalFovDeg > 10f && horizontalFovDeg < 160f) ? horizontalFovDeg : 60.0f;
+            MaxRaycastDistanceMeters = maxRaycastDistanceMeters >= 1.0f ? maxRaycastDistanceMeters : 25.0f;
+            MaxBoxHalfDepthMeters = maxBoxHalfDepthMeters >= 0.03f ? maxBoxHalfDepthMeters : 1.5f;
+            SurfaceAlignment = surfaceAlignment;
         }
 
         public static CalibrationOffset Default => new CalibrationOffset();

@@ -59,7 +59,7 @@ namespace AuraGuide.SpatialAnchoring.Core
                     if (hasConf && patch.Confidences[idx] < cal.MinDepthConfidence) continue;
 
                     float d = patch.DepthsMeters[idx];
-                    if (float.IsNaN(d) || float.IsInfinity(d) || d <= 0.05f || d > 10f) continue;
+                    if (float.IsNaN(d) || float.IsInfinity(d) || d <= 0.05f || d > cal.MaxRaycastDistanceMeters) continue;
                     valid.Add(d);
                 }
             }
@@ -125,14 +125,33 @@ namespace AuraGuide.SpatialAnchoring.Core
             };
         }
 
-        public static SpatialHit? SelectForegroundHit(IList<SpatialHit> hits)
+        /// <summary>
+        /// Computes a ground-contact fallback ray at the bottom-center of the 2D box.
+        /// Useful for large ground-resting objects (vehicles, pallets, machinery) when interior rays
+        /// miss reflective/curved surfaces but the ground plane beneath them is tracked.
+        /// </summary>
+        public static SpatialRay ComputeBottomCenterRay(
+            Box2D box,
+            HeadPose headPose,
+            CalibrationOffset calibration,
+            float horizontalFovDeg = 60f,
+            float verticalFovDeg = 37.5f)
+        {
+            Box2D b = NormalizeBox(box);
+            float cx = (b.XMin + b.XMax) * 0.5f;
+            float bottomY = b.YMax - (b.YMax - b.YMin) * 0.02f;
+            return ComputeNormPointRay(cx, bottomY, headPose, calibration, horizontalFovDeg, verticalFovDeg);
+        }
+
+        public static SpatialHit? SelectForegroundHit(IList<SpatialHit> hits, float maxDistanceMeters = 25f)
         {
             if (hits == null || hits.Count == 0) return null;
 
+            float maxDist = maxDistanceMeters >= 1f ? maxDistanceMeters : 25f;
             var valid = new List<SpatialHit>(hits.Count);
             for (int i = 0; i < hits.Count; i++)
             {
-                if (hits[i].Hit && hits[i].DistanceMeters > 0.05f && hits[i].DistanceMeters <= 10f)
+                if (hits[i].Hit && hits[i].DistanceMeters > 0.05f && hits[i].DistanceMeters <= maxDist)
                     valid.Add(hits[i]);
             }
 
@@ -178,11 +197,47 @@ namespace AuraGuide.SpatialAnchoring.Core
 
             float halfW = wNorm * tanHalfH * depth;
             float halfH = hNorm * tanHalfV * depth;
-            float halfD = ClampFloat(Math.Min(halfW, halfH), 0.03f, 0.15f);
 
-            Vec3 localCenter = new Vec3(cxNorm * 2f * tanHalfH * depth, cyNorm * 2f * tanHalfV * depth, depth + halfD);
             Quat offsetRot = Quat.FromEulerDeg(cal.PitchOffsetDeg, cal.YawOffsetDeg);
             Quat worldRot = Quat.Multiply(headPose.Rotation, offsetRot);
+            Vec3 fwd = worldRot.Rotate(new Vec3(0f, 0f, 1f));
+            bool rayMatchesObjectDepth = hasRayHit && (!hasPatchDepth || Math.Abs(rayHit.Value.DistanceMeters - patchDepth) <= 0.20f);
+
+            if (cal.SurfaceAlignment == SurfaceAlignmentMode.SurfaceFlush && rayMatchesObjectDepth)
+            {
+                Vec3 n = rayHit.Value.Normal.Normalized();
+                float halfDFlush = 0.02f;
+
+                // Compensate for oblique viewing angles against a flat surface
+                Vec3 rayDir = worldRot.Rotate(new Vec3(cxNorm * 2f * tanHalfH, cyNorm * 2f * tanHalfV, 1f)).Normalized();
+                float cosAngle = Math.Abs(rayDir.X * n.X + rayDir.Y * n.Y + rayDir.Z * n.Z);
+                float obliqueScale = 1f / ClampFloat(cosAngle, 0.35f, 1f);
+                bool isHorizontalSurface = Math.Abs(n.Y) > 0.70f;
+                if (isHorizontalSurface)
+                    halfH *= obliqueScale;
+                else
+                    halfW *= obliqueScale;
+
+                Vec3 localFlush = new Vec3(cxNorm * 2f * tanHalfH * depth, cyNorm * 2f * tanHalfV * depth, depth);
+                Vec3 rotatedFlush = worldRot.Rotate(localFlush);
+                Vec3 flushCenter = new Vec3(
+                    headPose.Position.X + rotatedFlush.X + n.X * halfDFlush,
+                    headPose.Position.Y + rotatedFlush.Y + n.Y * halfDFlush,
+                    headPose.Position.Z + rotatedFlush.Z + n.Z * halfDFlush);
+
+                Vec3 upHint = isHorizontalSurface
+                    ? new Vec3(fwd.X, 0f, fwd.Z).Normalized()
+                    : new Vec3(0f, 1f, 0f);
+                if (upHint.X == 0f && upHint.Y == 0f && upHint.Z == 0f)
+                    upHint = new Vec3(0f, 0f, 1f);
+
+                Quat flushRot = Quat.LookRotation(new Vec3(-n.X, -n.Y, -n.Z), upHint);
+                return new WorldBox3D(flushCenter, new Vec3(halfW, halfH, halfDFlush), flushRot);
+            }
+
+            float halfD = ClampFloat(Math.Min(halfW, halfH), 0.03f, cal.MaxBoxHalfDepthMeters);
+
+            Vec3 localCenter = new Vec3(cxNorm * 2f * tanHalfH * depth, cyNorm * 2f * tanHalfV * depth, depth + halfD);
             Vec3 rotated = worldRot.Rotate(localCenter);
 
             Vec3 worldCenter = new Vec3(
@@ -190,8 +245,6 @@ namespace AuraGuide.SpatialAnchoring.Core
                 headPose.Position.Y + rotated.Y,
                 headPose.Position.Z + rotated.Z);
 
-            Vec3 fwd = worldRot.Rotate(new Vec3(0f, 0f, 1f));
-            bool rayMatchesObjectDepth = hasRayHit && (!hasPatchDepth || Math.Abs(rayHit.Value.DistanceMeters - patchDepth) <= 0.20f);
             if (rayMatchesObjectDepth)
             {
                 Vec3 n = rayHit.Value.Normal;

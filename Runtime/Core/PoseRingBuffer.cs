@@ -108,7 +108,10 @@ namespace AuraGuide.SpatialAnchoring.Core
             float dz = target.Center.Z - Current.Center.Z;
             float dist = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
 
-            if (dist >= SnapThresholdMeters)
+            float maxExtent = Math.Max(target.Extents.X, Math.Max(target.Extents.Y, target.Extents.Z));
+            float effectiveSnap = Math.Max(SnapThresholdMeters, maxExtent * 0.5f);
+
+            if (dist >= effectiveSnap)
             {
                 Current = target;
                 snapped = true;

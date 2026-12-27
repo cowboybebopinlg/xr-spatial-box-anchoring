@@ -189,7 +189,7 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
                 {
                     float nx = (c + 0.5f) * (1000f / 3f);
                     SpatialRay ray = BoxUnprojector.ComputeNormPointRay(nx, ny, headPose, cal, hFov, vFov);
-                    if (_raycaster.TryRaycast(ray, 10f, out SpatialHit hit))
+                    if (_raycaster.TryRaycast(ray, cal.MaxRaycastDistanceMeters, out SpatialHit hit))
                     {
                         depths[r * 3 + c] = hit.DistanceMeters;
                         confs[r * 3 + c] = 255;
@@ -219,6 +219,9 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
             public int min_depth_confidence = 120;
             public float depth_offset_m = 0.0f;
             public float horizontal_fov_deg = 60.0f;
+            public float max_raycast_distance_m = 25.0f;
+            public float max_box_half_depth_m = 1.5f;
+            public int surface_alignment_mode = 0;
         }
 
         private readonly string _filePath;
@@ -245,8 +248,20 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
                 var dto = JsonUtility.FromJson<CalibrationDto>(json);
                 _cached = dto == null
                     ? CalibrationOffset.Default
-                    : new CalibrationOffset(dto.fov_scale_x, dto.fov_scale_y, dto.yaw_offset_deg, dto.pitch_offset_deg,
-                        dto.default_fallback_depth_m, dto.min_depth_confidence, dto.depth_offset_m, dto.horizontal_fov_deg);
+                    : new CalibrationOffset(
+                        dto.fov_scale_x,
+                        dto.fov_scale_y,
+                        dto.yaw_offset_deg,
+                        dto.pitch_offset_deg,
+                        dto.default_fallback_depth_m,
+                        dto.min_depth_confidence,
+                        dto.depth_offset_m,
+                        dto.horizontal_fov_deg,
+                        dto.max_raycast_distance_m,
+                        dto.max_box_half_depth_m,
+                        dto.surface_alignment_mode == (int)SurfaceAlignmentMode.SurfaceFlush
+                            ? SurfaceAlignmentMode.SurfaceFlush
+                            : SurfaceAlignmentMode.UprightObject);
                 return _cached;
             }
             catch
@@ -269,7 +284,10 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
                 default_fallback_depth_m = src.DefaultFallbackDepthM,
                 min_depth_confidence = src.MinDepthConfidence,
                 depth_offset_m = src.DepthOffsetMeters,
-                horizontal_fov_deg = src.HorizontalFovDeg
+                horizontal_fov_deg = src.HorizontalFovDeg,
+                max_raycast_distance_m = src.MaxRaycastDistanceMeters,
+                max_box_half_depth_m = src.MaxBoxHalfDepthMeters,
+                surface_alignment_mode = (int)src.SurfaceAlignment
             };
             try
             {

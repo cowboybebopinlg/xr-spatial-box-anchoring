@@ -160,14 +160,27 @@ namespace AuraGuide.SpatialAnchoring.Core
         private SpatialHit? TryRaycast5Point(Box2D box, HeadPose pose, CalibrationOffset cal, float hFov, float vFov)
         {
             if (_raycastPort == null) return null;
+            float maxDist = cal.MaxRaycastDistanceMeters;
             SpatialRay[] rays = BoxUnprojector.ComputeBoxSampleRays(box, pose, cal, hFov, vFov);
             var hits = new List<SpatialHit>(rays.Length);
             for (int i = 0; i < rays.Length; i++)
             {
-                if (_raycastPort.TryRaycast(rays[i], 10f, out SpatialHit h))
+                if (_raycastPort.TryRaycast(rays[i], maxDist, out SpatialHit h))
                     hits.Add(h);
             }
-            return BoxUnprojector.SelectForegroundHit(hits);
+            SpatialHit? best = BoxUnprojector.SelectForegroundHit(hits, maxDist);
+            if (best.HasValue)
+                return best;
+
+            // Ground-contact fallback for large/reflective objects (e.g. vehicles) whose interior rays miss
+            SpatialRay bottomRay = BoxUnprojector.ComputeBottomCenterRay(box, pose, cal, hFov, vFov);
+            if (_raycastPort.TryRaycast(bottomRay, maxDist, out SpatialHit groundHit) &&
+                groundHit.Hit && groundHit.DistanceMeters > 0.05f && groundHit.DistanceMeters <= maxDist)
+            {
+                return groundHit;
+            }
+
+            return null;
         }
 
         private void ResolvePose(

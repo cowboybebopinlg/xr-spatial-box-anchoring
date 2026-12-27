@@ -121,6 +121,18 @@ This package works out of the box on iOS (ARKit) and Android (ARCore) phones/tab
    - *(Optional)* **`AROcclusionManager`** (enables `TrackableType.Depth` on LiDAR / Depth API devices)
 2. On **`XRBoxAnchorRig`**, enable **`Use Camera Fov`** (`useCameraFov = true` in the Inspector or via `boxAnchorRig.UseCameraFov = true`). Because `Camera.main` *is* the RGB pass-through camera on phones/tablets, this automatically reads the exact horizontal FOV for both portrait (`9:16`) and landscape (`16:9`) orientations with zero manual calibration.
 3. Keep **`Enable Feature Point Fallback`** checked (`true` by default).
+4. Ensure `ARPlaneManager.requestedDetectionMode` includes **`Horizontal | Vertical`** if you target both tabletops/floors and walls/panels.
+
+### Large Objects (Vehicles / Equipment) & Horizontal / Vertical Surfaces
+
+`XRBoxAnchorRig` and `CalibrationOffset` support both close-up tabletop inspection and large outdoor targets (such as semi trucks or industrial machinery at 5–25+ m):
+
+- **Long-Range Raycasting (`maxRaycastDistanceMeters`, default `25m`):** Raise to `30–50m` on `XRBoxAnchorRig` for outdoor equipment/vehicles.
+- **Ground-Contact Fallback Ray:** If all 5 interior rays miss reflective/curved surfaces (chrome, windshields, dark tires), `SpatialBoxAnchoringService` automatically casts a 6th ray at the **bottom-center** of the 2D box to hit the tracked ground plane beneath the object.
+- **Proportional Depth & Adaptive Wireframes:** `maxBoxHalfDepthMeters` (default `1.5m`) gives large objects proportional 3D volume while keeping small tabletop items tight; `BoxOutlineRenderer` scales edge thickness (`scaleLineWidthWithBoxSize = true`) so boxes remain clearly visible at 15 m.
+- **Surface Alignment (`SurfaceAlignmentMode`):**
+  - `UprightObject` *(default)*: Gravity-aligned 3D volume for freestanding objects, tools, and vehicles.
+  - `SurfaceFlush`: Thin (`4 cm`) frame aligned flush to the hit wall or floor normal with oblique-angle foreshortening compensation (ideal for wall panels, signs, whiteboards, or floor markings).
 
 ---
 

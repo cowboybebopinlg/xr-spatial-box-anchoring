@@ -125,5 +125,93 @@ namespace AuraGuide.SpatialAnchoring.Tests.EditMode
             Assert.Greater(landscapeVFov, 30f);
             Assert.Less(landscapeVFov, 45f);
         }
+
+        private sealed class GroundOnlyRaycaster : ISpatialRaycastPort
+        {
+            public float GroundDistance { get; set; } = 12.0f;
+            public int Calls { get; private set; }
+
+            public bool TryRaycast(SpatialRay ray, float maxDistanceMeters, out SpatialHit hit)
+            {
+                Calls++;
+                // Only hit steep downward rays (bottom-center ground contact), miss interior rays
+                if (ray.Direction.Y < -0.18f && GroundDistance <= maxDistanceMeters)
+                {
+                    hit = new SpatialHit(true, new Vec3(0f, -1.5f, GroundDistance), new Vec3(0f, 1f, 0f), GroundDistance);
+                    return true;
+                }
+                hit = SpatialHit.None;
+                return false;
+            }
+        }
+
+        [Test]
+        public void PlaceBox2D_SupportsLongRangeLargeObjectsLikeSemiTrucks()
+        {
+            var buf = new PoseRingBuffer(16);
+            var anchor = new FakeAnchorPort();
+            var cal = new FakeCalibration
+            {
+                Offset = new CalibrationOffset(maxRaycastDistanceMeters: 25f, maxBoxHalfDepthMeters: 1.5f)
+            };
+            var service = new SpatialBoxAnchoringService(buf, cal, anchor, new FakeRaycaster { Distance = 15.0f });
+            var pose = new HeadPose(Vec3.Zero, Quat.Identity);
+
+            service.RecordFrame("f_truck", 1.0, pose, 16f / 9f);
+            WorldBox3D truck = service.PlaceBox2D("semi truck", Box2D.FromNormalized1000(250, 200, 750, 800), "f_truck", pose, 1.2);
+
+            Assert.Greater(truck.Center.Z, 15.0f);
+            Assert.Greater(truck.Extents.Z, 0.5f, "Large distant objects should get proportional 3D depth, not 0.15m cap.");
+        }
+
+        [Test]
+        public void PlaceBox2D_FallsBackToBottomCenterGroundRayWhenInteriorMisses()
+        {
+            var buf = new PoseRingBuffer(16);
+            var anchor = new FakeAnchorPort();
+            var groundRaycaster = new GroundOnlyRaycaster { GroundDistance = 12.0f };
+            var service = new SpatialBoxAnchoringService(buf, new FakeCalibration(), anchor, groundRaycaster);
+            var pose = new HeadPose(Vec3.Zero, Quat.Identity);
+
+            service.RecordFrame("f_ground", 1.0, pose, 16f / 9f);
+            // Box extends down to y=900 so bottom-center ray angles downward past -0.18
+            WorldBox3D truck = service.PlaceBox2D("semi truck", Box2D.FromNormalized1000(200, 250, 900, 750), "f_ground", pose, 1.2);
+
+            Assert.AreEqual(6, groundRaycaster.Calls, "5 interior misses + 1 bottom-center fallback ray.");
+            Assert.Greater(truck.Center.Z, 11.5f);
+        }
+
+        [Test]
+        public void Unproject_SurfaceFlushCreatesThinFlushBoxOnWallsAndFloors()
+        {
+            var head = new HeadPose(Vec3.Zero, Quat.Identity);
+            var cal = new CalibrationOffset(surfaceAlignment: SurfaceAlignmentMode.SurfaceFlush);
+            Box2D box = Box2D.FromNormalized1000(350, 350, 650, 650);
+
+            // Vertical wall facing camera (-Z normal) at 2.0m
+            var wallHit = new SpatialHit(true, new Vec3(0f, 0f, 2.0f), new Vec3(0f, 0f, -1f), 2.0f);
+            WorldBox3D wallBox = BoxUnprojector.Unproject(box, head, null, cal, wallHit);
+            Assert.AreEqual(0.02f, wallBox.Extents.Z, 0.001f);
+            Assert.Less(wallBox.Center.Z, 2.0f, "SurfaceFlush should sit slightly in front of the wall, not recessed behind it.");
+
+            // Horizontal floor facing up (+Y normal) at 2.0m
+            var floorHit = new SpatialHit(true, new Vec3(0f, -1.5f, 2.0f), new Vec3(0f, 1f, 0f), 2.0f);
+            WorldBox3D floorBox = BoxUnprojector.Unproject(box, head, null, cal, floorHit);
+            Assert.AreEqual(0.02f, floorBox.Extents.Z, 0.001f);
+        }
+
+        [Test]
+        public void SmoothingFilter_AdaptsSnapThresholdToObjectScale()
+        {
+            var largeFilter = new SmoothingFilter(snapThresholdMeters: 0.25f, lerpAlpha: 0.35f);
+            largeFilter.Update(new WorldBox3D(new Vec3(0f, 0f, 12.0f), new Vec3(2.0f, 1.5f, 1.5f), Quat.Identity), out _);
+            largeFilter.Update(new WorldBox3D(new Vec3(0f, 0f, 12.40f), new Vec3(2.0f, 1.5f, 1.5f), Quat.Identity), out bool largeSnapped);
+            Assert.IsFalse(largeSnapped, "0.40m jitter on a 2m-wide truck should smoothly lerp instead of snapping.");
+
+            var smallFilter = new SmoothingFilter(snapThresholdMeters: 0.25f, lerpAlpha: 0.35f);
+            smallFilter.Update(new WorldBox3D(new Vec3(0f, 0f, 0.8f), new Vec3(0.05f, 0.05f, 0.05f), Quat.Identity), out _);
+            smallFilter.Update(new WorldBox3D(new Vec3(0f, 0f, 1.20f), new Vec3(0.05f, 0.05f, 0.05f), Quat.Identity), out bool smallSnapped);
+            Assert.IsTrue(smallSnapped, "0.40m jump on a 5cm mug should still snap immediately.");
+        }
     }
 }

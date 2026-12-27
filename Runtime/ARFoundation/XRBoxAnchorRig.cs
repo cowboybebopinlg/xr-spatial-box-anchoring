@@ -133,6 +133,7 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
 
         [SerializeField] private Material edgeMaterial;
         [SerializeField] private float lineWidth = 0.008f;
+        [SerializeField] private bool scaleLineWidthWithBoxSize = true;
 
         private Transform[] _edges;
         private MeshRenderer[] _edgeRenderers;
@@ -145,7 +146,10 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
             float x = Mathf.Max(0.02f, extents.X);
             float y = Mathf.Max(0.02f, extents.Y);
             float z = Mathf.Max(0.02f, extents.Z);
-            float t = Mathf.Max(0.004f, lineWidth);
+            float maxExtent = Mathf.Max(x, Mathf.Max(y, z));
+            float t = scaleLineWidthWithBoxSize
+                ? Mathf.Clamp(Mathf.Max(lineWidth, maxExtent * 0.02f), 0.004f, 0.08f)
+                : Mathf.Max(0.004f, lineWidth);
             float sx = x * 2f + t, sy = y * 2f + t, sz = z * 2f + t;
 
             SetEdge(0, new Vector3(0f, -y, -z), new Vector3(sx, t, t));
@@ -246,9 +250,46 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
         [SerializeField] private bool useCameraFov = false;
         [Tooltip("Fall back to TrackableType.FeaturePoint when Depth and PlaneWithinPolygon miss (useful on mobile ARCore/ARKit with ARPointCloudManager).")]
         [SerializeField] private bool enableFeaturePointFallback = true;
+        [Tooltip("Maximum raycast distance in meters (raise to 25-50m for large outdoor objects like vehicles/equipment).")]
+        [SerializeField] private float maxRaycastDistanceMeters = 25.0f;
+        [Tooltip("Maximum half-depth in meters for UprightObject boxes (0.15m for small parts, 1.5-3.0m for large vehicles).")]
+        [SerializeField] private float maxBoxHalfDepthMeters = 1.5f;
+        [Tooltip("UprightObject = gravity-aligned 3D volume; SurfaceFlush = thin frame aligned to the hit wall/floor normal.")]
+        [SerializeField] private SurfaceAlignmentMode surfaceAlignmentMode = SurfaceAlignmentMode.UprightObject;
+
+        private sealed class RigCalibrationPort : ICalibrationPort
+        {
+            private readonly CalibrationOffsetLoader _inner;
+            private readonly XRBoxAnchorRig _rig;
+
+            public RigCalibrationPort(CalibrationOffsetLoader inner, XRBoxAnchorRig rig)
+            {
+                _inner = inner;
+                _rig = rig;
+            }
+
+            public CalibrationOffset Load()
+            {
+                CalibrationOffset c = _inner.Load() ?? CalibrationOffset.Default;
+                return new CalibrationOffset(
+                    c.FovScaleX,
+                    c.FovScaleY,
+                    c.YawOffsetDeg,
+                    c.PitchOffsetDeg,
+                    c.DefaultFallbackDepthM,
+                    c.MinDepthConfidence,
+                    c.DepthOffsetMeters,
+                    c.HorizontalFovDeg,
+                    _rig.maxRaycastDistanceMeters,
+                    _rig.maxBoxHalfDepthMeters,
+                    _rig.surfaceAlignmentMode);
+            }
+
+            public void Save(CalibrationOffset offset) => _inner.Save(offset);
+        }
 
         private PoseRingBuffer _poseBuffer;
-        private CalibrationOffsetLoader _calibrationLoader;
+        private ICalibrationPort _calibrationPort;
         private ARFoundationRaycastAdapter _raycaster;
         private SpatialDepthGridSampler _depthSampler;
         private ARFoundationAnchorAdapter _anchorAdapter;
@@ -262,6 +303,24 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
             set => useCameraFov = value;
         }
 
+        public float MaxRaycastDistanceMeters
+        {
+            get => maxRaycastDistanceMeters;
+            set => maxRaycastDistanceMeters = Mathf.Max(1f, value);
+        }
+
+        public float MaxBoxHalfDepthMeters
+        {
+            get => maxBoxHalfDepthMeters;
+            set => maxBoxHalfDepthMeters = Mathf.Max(0.03f, value);
+        }
+
+        public SurfaceAlignmentMode SurfaceAlignment
+        {
+            get => surfaceAlignmentMode;
+            set => surfaceAlignmentMode = value;
+        }
+
         public event Action<string, Transform, WorldBox3D> BoxPlacedOrUpdated;
         public event Action<string> BoxEvicted;
         public event Action BoxCleared;
@@ -269,11 +328,11 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
         private void Awake()
         {
             _poseBuffer = new PoseRingBuffer(32);
-            _calibrationLoader = new CalibrationOffsetLoader();
+            _calibrationPort = new RigCalibrationPort(new CalibrationOffsetLoader(), this);
             _raycaster = new ARFoundationRaycastAdapter(raycastManager, meshManager, enableFeaturePointFallback);
             _depthSampler = new SpatialDepthGridSampler(_raycaster);
             _anchorAdapter = new ARFoundationAnchorAdapter(anchorManager);
-            _service = new SpatialBoxAnchoringService(_poseBuffer, _calibrationLoader, _anchorAdapter, _raycaster);
+            _service = new SpatialBoxAnchoringService(_poseBuffer, _calibrationPort, _anchorAdapter, _raycaster);
 
             _anchorAdapter.BoxPlacedOrUpdated += HandleBoxPlacedOrUpdated;
             _anchorAdapter.BoxEvicted += HandleBoxEvicted;
@@ -325,7 +384,7 @@ namespace AuraGuide.SpatialAnchoring.ARFoundation
                 hFovOverride = ComputeCameraHorizontalFovDeg(cam, aspect);
             }
 
-            CalibrationOffset cal = _calibrationLoader.Load();
+            CalibrationOffset cal = _calibrationPort.Load();
             DepthPatch patch = _depthSampler.Sample3x3(pose, cal, aspect, hFovOverride);
             return SpatialContextFormatter.FormatFrameContext(frameId, pose, patch, cal, _anchorAdapter.ActiveLabel, _anchorAdapter.ActiveBox);
         }
