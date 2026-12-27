@@ -82,6 +82,21 @@ boxAnchorRig.PlaceBox("coffee mug", box, Color.cyan, frameId);
 boxAnchorRig.ClearAll();
 ```
 
+### Bounding Box Coordinate Conventions (Gemini vs. OpenAI vs. YOLO)
+
+Vision models do **not** share a single default bounding box coordinate spec. `Box2D` normalizes all common formats internally to `0..1000` `(YMin, XMin, YMax, XMax)` (top-left origin):
+
+| Model / Source | Native Spec? | Typical Axis Order & Scale | `Box2D` Factory |
+| :--- | :--- | :--- | :--- |
+| **Gemini** | Yes | **`y` first**: `[ymin, xmin, ymax, xmax]` in `0..1000` | `Box2D.FromNormalized1000(yMin, xMin, yMax, xMax)` |
+| **OpenAI (Vision / Realtime / Responses)** | No (schema-driven) | Usually **`x` first**: `{x_min, y_min, x_max, y_max}` in `0..1` or `0..1000` | `Box2D.FromNormalized01(yMin, xMin, yMax, xMax)` or `FromNormalized1000(...)` |
+| **YOLO / ONNX / Pixel Detectors** | Varies | **`x` first**: `(x, y, width, height)` in pixels | `Box2D.FromPixels(x, y, width, height, frameWidth, frameHeight)` |
+
+> **Tips for OpenAI:**
+> 1. **Prefer normalized coordinates (`0..1` or `0..1000`) over raw pixels.** OpenAI's vision pipeline internally resizes images into tiles, so raw pixel outputs can drift from your original capture dimensions.
+> 2. **Use explicit named fields** (`x_min`, `y_min`, `x_max`, `y_max`) in your OpenAI JSON tool schema instead of positional arrays to avoid `[x, y]` vs. `[y, x]` axis swaps.
+> 3. **Watch parameter order:** `Box2D.FromNormalized1000` and `Box2D.FromNormalized01` take `(yMin, xMin, yMax, xMax)` (`y` first), whereas `Box2D.FromPixels` takes `(x, y, width, height, imageWidth, imageHeight)` (`x` first).
+
 ### Attaching Your Own UI Cards
 Subscribe to `XRBoxAnchorRig` events to parent your own World-Space UI cards to each anchored object's `Transform`:
 
